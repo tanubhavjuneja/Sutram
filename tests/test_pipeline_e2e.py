@@ -82,8 +82,8 @@ def test_report_generation(synthetic_dir, tmp_path):
     assert {"network.png", "map.png", "people.png", "sources.png",
             "timeline.png"} <= names
     assert any(n.startswith("entity_") for n in names)
-    assert "Suspect correlation graph" in md
-    assert "Activity map" in md
+    assert "Connections between reviewed people" in md
+    assert "Records by location" in md
     from pypdf import PdfReader
     pdf = PdfReader(str(tmp_path / "report.pdf"))
     assert len(pdf.pages) >= 1
@@ -110,3 +110,14 @@ def test_pipeline_empty_paths_does_not_crash():
         res = Pipeline().run([], with_models=True)
     assert res.rankings == []
     assert res.sufficiency["entity_resolution"].status == "BLOCKED"
+
+
+def test_source_entity_counts_are_per_file_before_deduplication(tmp_path):
+    one, two = tmp_path / "one.csv", tmp_path / "two.csv"
+    header = "account_no,account_name,timestamp,amount\n"
+    row = "ACCT01,Alice,2025-02-01,120\n"
+    one.write_text(header + row)
+    two.write_text(header + row + "ACCT02,Bob,2025-02-02,130\n")
+    res = Pipeline().run([str(one), str(two)], with_models=False)
+    assert [(s.n_rows, s.n_entities) for s in res.per_source] == [(1, 1), (2, 2)]
+    assert len(res.unified) == 2

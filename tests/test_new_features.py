@@ -104,13 +104,16 @@ def test_report_contains_new_views(synthetic_dir, tmp_path):
     written = generate_report(res, PipelineConfig(), tmp_path)
 
     md = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "Suspect correlation graph" in md
-    assert "Activity map" in md
+    assert "Connections between reviewed people" in md
+    assert "Records by location" in md
     assert "A closer look at the people who stand out" in md
 
     html = (tmp_path / "report.html").read_text(encoding="utf-8")
-    assert "Suspect correlation graph" in html
-    assert "Activity map" in html
+    assert "Connections between reviewed people" in html
+    assert "Records by location" in html
+    assert "Read chart values" in html
+    assert "Direct records and shared identifiers" in md
+    assert 'alt=""' not in html
 
     charts = {p.name for p in (tmp_path / "charts").glob("*.png")}
     assert "network.png" in charts
@@ -129,66 +132,46 @@ def test_entity_timeline_renders_any_eid(synthetic_dir, tmp_path):
     assert img.exists() and img.stat().st_size > 0
 
 
-def test_map_label_places_beside_single_marker():
-    """Regression: annotation extents include the leader line, so measuring the
-    annotation (rather than its text) made every label collide with its own
-    marker and silently placed nothing."""
-    import matplotlib.pyplot as plt
-    from matplotlib.text import Text
-    from aml.visuals import THEMES, _place_map_labels
+def test_location_chart_keeps_codes_and_maps_only_explicit_coordinates():
+    from types import SimpleNamespace
+    from aml.visuals import location_data, location_points
 
-    fig, ax = plt.subplots(figsize=(6, 4), dpi=100)
-    ax.set_xlim(0, 10)
-    ax.set_ylim(0, 10)
-    point = {"label": "T1", "lon": 5.0, "lat": 5.0, "count": 20,
-             "flagged": True}
-
-    placed = _place_map_labels(ax, fig, [point], [point], THEMES["dark"],
-                               max_count=20)
-    assert placed == 1
-    (label,) = ax.texts
-    fig.canvas.draw()
-    box = Text.get_window_extent(label, renderer=fig.canvas.get_renderer())
-    px, py = ax.transData.transform((point["lon"], point["lat"]))
-    assert not (box.x0 <= px <= box.x1 and box.y0 <= py <= box.y1), \
-        "label must not cover its own marker"
-    plt.close(fig)
+    labels = [" T1 ", "T1", None, " ", "Tower 20 70", "19.0, 72.5", "91, 0"]
+    res = SimpleNamespace(unified=pd.DataFrame({"location": labels, "entity_id": "A",
+                                                "source": "cdr"}), rankings=[])
+    table = location_data(res)
+    assert table.rows[0] == ("T1", 2)
+    assert "2 of 7 records have no location" in table.note
+    assert [(p["label"], p["lat"], p["lon"]) for p in location_points(res)] == [
+        ("19.0, 72.5", 19, 72.5)]
 
 
-def test_map_labels_dense_do_not_overlap():
-    import matplotlib.pyplot as plt
-    from matplotlib.text import Text
-    from aml.visuals import THEMES, _place_map_labels
+def test_relationship_counts_separate_direct_records_and_shared_identifiers():
+    from types import SimpleNamespace
+    from aml.visuals import relationship_data
 
-    fig, ax = plt.subplots(figsize=(8, 6), dpi=100)
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    points = [
-        {"label": f"P{i}", "lon": 5 + (i % 12) * 8, "lat": 5 + (i // 12) * 8,
-         "count": 3, "flagged": False}
-        for i in range(120)
+    events = [
+        ("A", "B", "cdr", "00:00", None), ("A", "B", "cdr", "00:01", "  "),
+        ("A", "B", "bank", "00:23", "T1"), ("B", "A", "bank", "00:24", "T1"),
+        ("A", "X", "bank", "01:00", None), ("B", "X", "bank", "01:00", None),
+        ("A", None, "cdr", "01:00", "T2"), ("B", None, "cdr", "02:00", "T2"),
     ]
-    flagged = []
-    for i, (lon, lat) in enumerate([(50, 50), (20, 70), (75, 25),
-                                    (35, 20), (80, 70)]):
-        point = {"label": f"F{i}", "lon": lon, "lat": lat,
-                 "count": 90 - i * 10, "flagged": True}
-        points.append(point)
-        flagged.append(point)
+    df = pd.DataFrame(events, columns=["entity_id", "counterparty_id", "source", "timestamp", "location"])
+    df["timestamp"] = "2026-01-01 " + df.timestamp
+    res = SimpleNamespace(unified=df, entity_map=None,
+                          rankings=[{"entity_id": x, "score": .8} for x in ("A", "B")])
+    assert relationship_data(res).rows == [("A\nB", 4, 1, 2, 1)]
+    assert relationship_data(res, tol_minutes=5).rows[0][2] == 0
 
-    placed = _place_map_labels(ax, fig, points, flagged, THEMES["dark"],
-                               max_count=90)
-    assert placed >= 4
-    fig.canvas.draw()
-    renderer = fig.canvas.get_renderer()
-    labels = [t for t in ax.texts if t.get_text().startswith("F")]
-    assert len(labels) == placed
-    boxes = [Text.get_window_extent(t, renderer=renderer) for t in labels]
-    for i, box in enumerate(boxes):
-        assert ax.bbox.contains(*box.p0) and ax.bbox.contains(*box.p1)
-        for other in boxes[i + 1:]:
-            assert not box.overlaps(other)
-    plt.close(fig)
+
+def test_activity_counts_rows_and_marks_empty_periods():
+    from aml.visuals import activity_data
+
+    df = pd.DataFrame({"timestamp": ["2025-01-01", "2025-01-03", "bad"],
+                       "source": ["bank", "bank", "cdr"], "entity_id": [None, "A", "B"]})
+    counts, unit, missing = activity_data(df)
+    assert (unit, missing) == ("day", 1)
+    assert counts.bank.tolist() == [1, 0, 1]
 
 
 @pytest.fixture

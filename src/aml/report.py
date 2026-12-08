@@ -13,6 +13,7 @@ verdicts) lives in report.json only.
 """
 from __future__ import annotations
 
+from html import escape
 import base64
 import json
 import re
@@ -118,11 +119,11 @@ def _has_timeline(res) -> bool:
 # .md file renders everywhere — email, GitHub, other machines — without the
 # charts/ folder travelling with it)
 # ---------------------------------------------------------------------------
-def _md_chart(chart: Path) -> str:
+def _md_chart(chart: Path, description: str) -> str:
     if not Path(chart).exists():
         return ""
     b64 = base64.b64encode(Path(chart).read_bytes()).decode("ascii")
-    return f"![{Path(chart).stem}](data:image/png;base64,{b64})"
+    return f"![{description}](data:image/png;base64,{b64})"
 
 
 def _markdown(res, cfg, charts: Dict[str, Path]) -> str:
@@ -136,7 +137,7 @@ def _markdown(res, cfg, charts: Dict[str, Path]) -> str:
     for line in _overview_lines(res, insight):
         L.append(line)
     L.append("")
-    L.append(_md_chart(charts["people"]))
+    L.append(_md_chart(charts["people"], "People ranked by combined review score"))
     L.append("")
 
     L.append("## The people who stand out")
@@ -165,27 +166,27 @@ def _markdown(res, cfg, charts: Dict[str, Path]) -> str:
         L.append("| — | — | 0 | 0 |")
     L.append("")
     if res.per_source:
-        L.append(_md_chart(charts["sources"]))
+        L.append(_md_chart(charts["sources"], "Input rows and resolved actors by file"))
         L.append("")
 
-    L.append("## When it happened — daily traffic pattern")
+    L.append("## When it happened — record counts over time")
     L.append("")
     if _has_timeline(res):
-        L.append(_md_chart(charts["timeline"]))
+        L.append(_md_chart(charts["timeline"], "Record counts by source and period"))
     else:
         L.append("No timestamped records were found in the files.")
     L.append("")
 
     if charts.get("network") and charts.get("people") is not None:
-        L.append("## Suspect correlation graph")
+        L.append("## Connections between reviewed people")
         L.append("")
-        L.append(_md_chart(charts["network"]))
+        L.append(_md_chart(charts["network"], "Direct records and shared identifiers for each reviewed pair"))
         L.append("")
 
     if charts.get("map"):
-        L.append("## Activity map — locations & tower telemetry")
+        L.append("## Records by location")
         L.append("")
-        L.append(_md_chart(charts["map"]))
+        L.append(_md_chart(charts["map"], "Record counts by location label"))
         L.append("")
 
     if charts.get("drill"):
@@ -194,7 +195,7 @@ def _markdown(res, cfg, charts: Dict[str, Path]) -> str:
         for title, img in charts["drill"].items():
             L.append(f"### {title}")
             L.append("")
-            L.append(_md_chart(img))
+            L.append(_md_chart(img, "Record counts by source and period for this person"))
             L.append("")
 
     L.append("_The full technical detail behind this analysis is kept in "
@@ -237,23 +238,16 @@ def _html_register(res, insight_list, drill_dark, drill_light) -> str:
                            for m in fired) or '<span class="tag dim">ensemble</span>'
         bullets = "".join(f"<li>{_htmlize(b)}</li>" for b in it.get("evidence", []))
         rationale = expl.get(eid, "")
-        dd_dark = ""
-        dd_light = ""
-        for title, pth in (drill_dark or {}).items():
-            if it.get("name") in title or eid in title:
-                dd_dark = _b64(pth)
-                break
-        for title, pth in (drill_light or {}).items():
-            if it.get("name") in title or eid in title:
-                dd_light = _b64(pth)
-                break
+        key = f"{it['name']} ({eid}, {it['risk']})"
+        dd_dark = _b64(drill_dark.get(key))
+        dd_light = _b64(drill_light.get(key))
         drill = ""
         if dd_dark or dd_light:
             drill = (
-                '<div class="drill-label">ACTIVITY STRIP</div>'
-                + (f'<img class="chart-dark" src="{dd_dark}" alt="activity strip for {it.get("name")}" loading="lazy">'
+                '<div class="drill-label">RECORDS OVER TIME</div>'
+                + (f'<img class="chart-dark" src="{dd_dark}" alt="Record counts over time for {escape(it["name"], quote=True)}" loading="lazy">'
                    if dd_dark else "")
-                + (f'<img class="chart-light" src="{dd_light}" alt="activity strip for {it.get("name")}" loading="lazy">'
+                + (f'<img class="chart-light" src="{dd_light}" alt="Record counts over time for {escape(it["name"], quote=True)}" loading="lazy">'
                    if dd_light else "")
             )
         cls = "row-high" if it.get("risk") == "HIGH" else ("row-med" if it.get("risk") == "MEDIUM" else "")
@@ -316,16 +310,22 @@ def _html_sources_table(res) -> str:
             "<th>SLOTS</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
 
 
-def _visual_box(title: str, sub: str, dark: str, light: str) -> str:
-    if not (dark or light):
+def _visual_box(title: str, dark: str, light: str) -> str:
+    images = "".join(
+        f'<img class="chart-{theme}" src="{image}" alt="{escape(title)}" loading="lazy">'
+        for theme, image in (("dark", dark), ("light", light)) if image)
+    return f'<div class="panel">{images}</div>' if images else ""
+
+
+def _chart_values(data):
+    if not data.rows:
         return ""
-    imgs = ""
-    if dark:
-        imgs += f'<img class="chart-dark" src="{dark}" alt="{title}" loading="lazy">'
-    if light:
-        imgs += f'<img class="chart-light" src="{light}" alt="{title}" loading="lazy">'
-    return (f'<section class="panel"><div class="panel-head"><h3>{title}</h3>'
-            f'<span class="sub">{sub}</span></div>{imgs}</section>')
+    headers = "".join(f'<th scope="col">{escape(h)}</th>' for h in data.columns)
+    rows = "".join("<tr>" + "".join(f"<td>{escape(str(cell)).replace(chr(10), '<br>')}</td>"
+                                     for cell in row) + "</tr>" for row in data.rows)
+    return (f'<details><summary>Read chart values</summary><p>{escape(data.note)}</p>'
+            f'<table class="grid"><caption>{escape(data.title)}</caption>'
+            f'<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody></table></details>')
 
 
 def _kpi_strip(res, insight_list) -> str:
@@ -365,11 +365,11 @@ def _interactive_map_html(points: list) -> str:
     return """
     <div class="map-wrap">
       <div class="map-toolbar">
-        <span class="map-title">INTERACTIVE MAP</span>
+        <span class="map-title">RECORDED COORDINATES</span>
         <span class="map-hint">scroll / pinch to zoom · drag to pan · click a point for detail</span>
       </div>
       <div id="interactive-map"></div>
-      <div class="map-foot">Background © OpenStreetMap contributors. The static map above remains available offline.</div>
+      <div class="map-foot">Map tiles © OpenStreetMap contributors. Showing up to 200 recorded coordinate labels by record count. Larger circles indicate more records.</div>
     </div>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
@@ -384,14 +384,15 @@ def _interactive_map_html(points: list) -> str:
       }).addTo(map);
       var bounds = [];
       pts.forEach(function(p) {
-        var color = p.flagged ? "#F87171" : "#FFB000";
+        var color = "#176986";
         var radius = 6 + Math.min(15, Math.sqrt(p.count) * 2.2);
         var marker = L.circleMarker([p.lat, p.lon], {
           radius: radius, color: color, fillColor: color, fillOpacity: 0.72,
           weight: 1.5
         }).addTo(map);
-        marker.bindPopup("<b>" + p.label + "</b><br>" + p.count.toLocaleString() +
-          " events" + (p.synthetic ? "<br><i>synthetic geo-projection</i>" : ""));
+        var popup = document.createElement("span");
+        popup.textContent = p.label + " · " + p.count.toLocaleString() + " records";
+        marker.bindPopup(popup);
         bounds.push([p.lat, p.lon]);
       });
       if (bounds.length > 1) map.fitBounds(bounds, {padding: [24, 24]});
@@ -416,8 +417,15 @@ def _html(res, cfg, charts: Dict[str, Path]) -> str:
     mp_d, mp_l = _b64(c_dark.get("map")), _b64(c_light.get("map"))
     so_d, so_l = _b64(c_dark.get("sources")), _b64(c_light.get("sources"))
     pe_d, pe_l = _b64(c_dark.get("people")), _b64(c_light.get("people"))
+    periods, unit, missing_dates = visuals.activity_data(res.unified)
+    timeline_table = visuals.ChartTable(
+        "Records by period and source", f"Dates grouped by {unit} in UTC. {missing_dates:,} records lack a usable date.",
+        ("Period starting", *(visuals.SOURCE.get(col, col) for col in periods.columns)),
+        [(str(period.start_time.date()), *values) for period, values in
+         zip(periods.index, periods.itertuples(index=False, name=None))])
     map_points = visuals.location_points(res)
     interactive_map = _interactive_map_html(map_points)
+    map_css = '<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">' if map_points else ""
 
     register = _html_register(res, insight_list, drill_dark, drill_light)
     suff = _html_sufficiency_table(res)
@@ -432,7 +440,7 @@ def _html(res, cfg, charts: Dict[str, Path]) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{REPORT_TITLE} — Sutram Console</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+{map_css}
 <style>
   :root, [data-theme="dark"] {{
     --bg: #020617; --panel: #0F172A; --raised: #1E293B;
@@ -741,8 +749,8 @@ def _html(res, cfg, charts: Dict[str, Path]) -> str:
     <a class="side-item" href="#sec-01" data-sec="sec-01"><span class="no">01</span> SUMMARY</a>
     <a class="side-item" href="#sec-02" data-sec="sec-02"><span class="no">02</span> SUSPECTS</a>
     <a class="side-item" href="#sec-03" data-sec="sec-03"><span class="no">03</span> TIMELINE</a>
-    <a class="side-item" href="#sec-04" data-sec="sec-04"><span class="no">04</span> NETWORK</a>
-    <a class="side-item" href="#sec-05" data-sec="sec-05"><span class="no">05</span> MAP</a>
+    <a class="side-item" href="#sec-04" data-sec="sec-04"><span class="no">04</span> CONNECTIONS</a>
+    <a class="side-item" href="#sec-05" data-sec="sec-05"><span class="no">05</span> LOCATIONS</a>
     <a class="side-item" href="#sec-06" data-sec="sec-06"><span class="no">06</span> AUDIT</a>
     <a class="side-item" href="#sec-07" data-sec="sec-07"><span class="no">07</span> SOURCES</a>
     {side_sus}
@@ -780,6 +788,7 @@ def _html(res, cfg, charts: Dict[str, Path]) -> str:
     <section class="block" id="sec-02">
       <div class="block-head"><span class="block-no">02</span><h2>The people who stand out</h2>
         <span class="sub">{n_high} HIGH · {len(insight_list)} FLAGGED — CLICK ROW TO OPEN DOSSIER</span></div>
+      {_visual_box("Highest combined review scores", pe_d, pe_l)}
       <table class="reg" id="regtable">
         <thead><tr>
           <th data-k="rank">#</th><th data-k="eid">ENTITY</th><th data-k="name">NAME</th>
@@ -792,20 +801,23 @@ def _html(res, cfg, charts: Dict[str, Path]) -> str:
 
     <section class="block" id="sec-03">
       <div class="block-head"><span class="block-no">03</span><h2>When it happened</h2>
-        <span class="sub">DAILY TRAFFIC BY MODALITY — LINE GRAPH</span></div>
-      {_visual_box("", "", tl_d, tl_l) if (tl_d or tl_l) else '<div class="empty">NO TIMESTAMPED RECORDS</div>'}
+        <span class="sub">RECORD COUNTS BY SOURCE AND PERIOD</span></div>
+      {_visual_box("Dated records by source and period", tl_d, tl_l) if (tl_d or tl_l) else '<div class="empty">NO TIMESTAMPED RECORDS</div>'}
+      {_chart_values(timeline_table)}
     </section>
 
     <section class="block" id="sec-04">
-      <div class="block-head"><span class="block-no">04</span><h2>Suspect correlation graph</h2>
-        <span class="sub">CONNECTIONS FOUND BY THE ENSEMBLE — DIRECT · COLOCATION · SHARED LOCATION/COUNTERPARTY</span></div>
-      {_visual_box("", "", nw_d, nw_l) if (nw_d or nw_l) else '<div class="empty">NO COUNTERPARTY DIMENSION</div>'}
+      <div class="block-head"><span class="block-no">04</span><h2>Connections between reviewed people</h2>
+        <span class="sub">DIRECT RECORDS AND SHARED IDENTIFIERS</span></div>
+      {_visual_box("Direct records, follow-up bank records and shared identifiers by pair", nw_d, nw_l) if (nw_d or nw_l) else '<div class="empty">NO RELATIONSHIP DATA</div>'}
+      {_chart_values(visuals.relationship_data(res, tol_minutes=cfg.tol_minutes))}
     </section>
 
     <section class="block" id="sec-05">
-      <div class="block-head"><span class="block-no">05</span><h2>Activity map</h2>
-        <span class="sub">OPENSTREETMAP BACKGROUND · INTERACTIVE ZOOM IN HTML</span></div>
-      {_visual_box("", "", mp_d, mp_l) if (mp_d or mp_l) else '<div class="empty">NO LOCATION DATA</div>'}
+      <div class="block-head"><span class="block-no">05</span><h2>Records by location</h2>
+        <span class="sub">LOCATION LABELS IN THE SOURCE RECORDS</span></div>
+      {_visual_box("Record count by location label", mp_d, mp_l) if (mp_d or mp_l) else '<div class="empty">NO LOCATION DATA</div>'}
+      {_chart_values(visuals.location_data(res))}
       {interactive_map}
     </section>
 
@@ -819,13 +831,13 @@ def _html(res, cfg, charts: Dict[str, Path]) -> str:
       <div class="block-head"><span class="block-no">07</span><h2>Where the records came from</h2>
         <span class="sub">PROVENANCE LEDGER</span></div>
       {sources}
-      {_visual_box("", "", so_d, so_l) if (so_d or so_l) else ''}
-      {_visual_box("", "", pe_d, pe_l) if (pe_d or pe_l) else ''}
+      {_visual_box("Record count and entities per file", so_d, so_l) if (so_d or so_l) else ''}
+
     </section>
 
     <div class="foot">
       <span><b>SUTRAM</b> · multi-source anomaly console — full detail in <code>report.json</code></span>
-      <span>STATIC CHARTS SELF-CONTAINED · INTERACTIVE MAP USES OSM TILES</span>
+      <span>CHARTS EMBEDDED FOR OFFLINE USE</span>
     </div>
   </main>
 </div>
@@ -1037,9 +1049,9 @@ def _pdf(res, cfg, report_dir: Path, charts: Dict[str, Path]) -> Path:
     h1 = ParagraphStyle("H1", parent=styles["Title"], textColor=colors.HexColor(NAVY),
                         fontSize=20, spaceAfter=2)
     h2 = ParagraphStyle("H2", parent=styles["Heading2"], textColor=colors.HexColor(NAVY),
-                        fontSize=13, spaceBefore=10, spaceAfter=6)
+                        fontSize=13, spaceBefore=10, spaceAfter=6, keepWithNext=True)
     h3 = ParagraphStyle("H3", parent=styles["Heading3"], fontSize=10.5,
-                        textColor=colors.HexColor(NAVY), spaceBefore=8, spaceAfter=3)
+                        textColor=colors.HexColor(NAVY), spaceBefore=8, spaceAfter=3, keepWithNext=True)
     body = ParagraphStyle("Body", parent=styles["BodyText"], fontSize=9,
                           textColor=colors.HexColor(NAVY))
     meta = ParagraphStyle("Meta", parent=styles["BodyText"], fontSize=8,
@@ -1057,7 +1069,7 @@ def _pdf(res, cfg, report_dir: Path, charts: Dict[str, Path]) -> Path:
         story.append(Paragraph(_pdfize(line), body))
     if charts.get("people"):
         story += [Spacer(1, 2 * mm),
-                  Image(str(charts["people"]), width=170 * mm, height=64 * mm)]
+                  Image(str(charts["people"]), width=170 * mm, height=200 * mm, kind="proportional")]
     story.append(Spacer(1, 3 * mm))
 
     if insight_list:
@@ -1087,29 +1099,29 @@ def _pdf(res, cfg, report_dir: Path, charts: Dict[str, Path]) -> Path:
     ))
     if charts.get("sources"):
         story += [Spacer(1, 2 * mm),
-                  Image(str(charts["sources"]), width=170 * mm, height=48 * mm)]
+                  Image(str(charts["sources"]), width=170 * mm, height=200 * mm, kind="proportional")]
     story.append(Spacer(1, 3 * mm))
 
     if charts.get("timeline") and _has_timeline(res):
-        story.append(Paragraph("Daily traffic pattern", h2))
-        story.append(Image(str(charts["timeline"]), width=170 * mm, height=54 * mm))
+        story.append(Paragraph("Records over time", h2))
+        story.append(Image(str(charts["timeline"]), width=170 * mm, height=200 * mm, kind="proportional"))
         story.append(Spacer(1, 3 * mm))
 
     if charts.get("network"):
-        story.append(Paragraph("Suspect correlation graph", h2))
-        story.append(Image(str(charts["network"]), width=170 * mm, height=90 * mm))
+        story.append(Paragraph("Connections between reviewed people", h2))
+        story.append(Image(str(charts["network"]), width=170 * mm, height=200 * mm, kind="proportional"))
         story.append(Spacer(1, 3 * mm))
 
     if charts.get("map"):
-        story.append(Paragraph("Activity map", h2))
-        story.append(Image(str(charts["map"]), width=170 * mm, height=92 * mm))
+        story.append(Paragraph("Records by location", h2))
+        story.append(Image(str(charts["map"]), width=170 * mm, height=200 * mm, kind="proportional"))
         story.append(Spacer(1, 3 * mm))
 
     if charts.get("drill"):
         story.append(Paragraph("A closer look at the people who stand out", h2))
         for title, img in charts["drill"].items():
             story.append(Paragraph(f"<b>{_pdfize(title)}</b>", h3))
-            story.append(Image(str(img), width=170 * mm, height=60 * mm))
+            story.append(Image(str(img), width=170 * mm, height=200 * mm, kind="proportional"))
             story.append(Spacer(1, 3 * mm))
 
     story.append(Paragraph("The full technical detail behind this analysis is "
@@ -1150,12 +1162,12 @@ def generate_report(result, config, report_dir: str | Path = "data/report") -> d
     }
     top = _insights_for(result, config) or []
     charts_dark["drill"] = {
-        f"{it['name']} ({it['risk']})": visuals.render_entity_timeline(
+        f"{it['name']} ({it['entity_id']}, {it['risk']})": visuals.render_entity_timeline(
             result, charts_dir, it["entity_id"], name=f"entity_{it['entity_id']}_dark.png", theme="dark")
         for it in top[:3]
     }
     charts_light["drill"] = {
-        f"{it['name']} ({it['risk']})": visuals.render_entity_timeline(
+        f"{it['name']} ({it['entity_id']}, {it['risk']})": visuals.render_entity_timeline(
             result, charts_dir, it["entity_id"], name=f"entity_{it['entity_id']}.png", theme="light")
         for it in top[:3]
     }

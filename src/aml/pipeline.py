@@ -69,6 +69,7 @@ class Pipeline:
                 resolved_fields=det.resolved_slots,
                 warnings=list(det.warnings),
                 n_rows=det.n_rows, n_entities=0,
+                actor_identifiers=frozenset(norm["actor_raw"].dropna()) if "actor_raw" in norm else frozenset(),
             )
             frames.append(norm)
             resolved_sources.append(rs)
@@ -104,8 +105,8 @@ class Pipeline:
         unified["entity_id"] = unified["actor_raw"].map(em.entity_id_by_identifier)
         unified["counterparty_id"] = unified["counterparty_id_raw"].map(em.entity_id_by_identifier)
         for rs in resolved_sources:
-            sub = unified[unified["source"] == rs.source]
-            rs.n_entities = int(sub["entity_id"].nunique()) if "entity_id" in sub else 0
+            rs.n_entities = len({em.entity_id_by_identifier[actor] for actor in rs.actor_identifiers
+                                 if actor in em.entity_id_by_identifier})
         return unified, em
 
     def run(self, paths, with_models=True) -> PipelineResult:

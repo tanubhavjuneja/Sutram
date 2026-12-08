@@ -36,7 +36,7 @@ evaluation harness remain the detection core.
 | **Broad evidence ingestion** | `src/aml/evidence.py`: bank/CDR/social CSV/JSON/JSONL/TXT + `.eml`, `.pdf`, `.docx`, `.md`, chat logs, image metadata |
 | **Agentic investigation tools** | `src/aml/service.py`: rerun analysis, recheck numbers, deep-dive a model, plot a chart, generate an image, read an uploaded image |
 | **Cloudflare Workers AI** | `src/aml/llm.py`: text model, vision model, FLUX text-to-image model; grounded polish, image reading, image generation |
-| **Improved graphs** | `src/aml/visuals.py`: OSM-backed activity map with zoom inset + interactive Leaflet map, connected suspect-correlation graph with labelled edges, line-graph timelines |
+| **Improved graphs** | `src/aml/visuals.py`: ranked location and review charts, connection counts by pair, and timelines by source |
 
 ---
 
@@ -102,7 +102,7 @@ actions and return Markdown plus generated images/artefacts inline:
 
 | Ask | What happens |
 |---|---|
-| “Rerun the analysis.” | Re-runs the analytics pipeline, refreshes findings/leads, returns a model-verdict table, a new correlation graph and analytics report downloads |
+| “Rerun the analysis.” | Re-runs the analytics pipeline, refreshes findings/leads, returns a model-verdict table, a table of connections between reviewed people and analytics report downloads |
 | “Recheck the numbers.” | Recomputes counts, totals, averages, min/max, source/direction breakdowns from the current index and returns a Markdown table with citations |
 | “Plot the timeline.” / “Show me the map.” / “Plot the correlation network.” | Renders the requested chart and displays it inline in the chat |
 | “Plot Yara Okafor’s activity.” | Renders the per-entity activity timeline |
@@ -146,17 +146,14 @@ The assistant still works fully offline without credentials. `.env` is never com
 
 ---
 
-## Improved graphs
+## Reading the charts
 
-- **Activity map:** OpenStreetMap tile background when online, deterministic synthetic
-  geo-projection otherwise; collision-aware labels, a zoom inset for the densest cluster,
-  and an interactive Leaflet map with scroll/pinch zoom in `report.html`.
-- **Suspect correlation graph:** one connected graph for the flagged suspects. Edges are
-  direct transfers/calls/posts, call→transfer colocation, shared locations and shared
-  counterparties. Edge types are colour-coded and labelled; node labels are larger and
-  collision-checked; disconnected groups are called out explicitly.
-- **Timeline charts:** daily traffic by modality is a line graph (not a stacked area); the
-  per-entity activity timeline is also a line graph with integer day counts.
+The dashboard and analytics reports use the same charts. The location view ranks recorded place labels and shows how many records have no location. The HTML report adds a map when the input contains explicit coordinates. The connections view gives each reviewed pair its own row and counts direct records, bank records following contact, shared sites and shared counterparties separately.
+
+Case and individual timelines split records by source and label the time interval. People are ranked by their combined review score. Source and detector tables give counts in their own columns. The HTML report includes expandable values for the timeline, connections and location charts.
+
+For metric definitions, the six-case ranking comparison and proposed model experiments, see [Chart and model findings](CHARTS_AND_MODELS.md).
+
 
 ---
 
@@ -320,7 +317,7 @@ src/aml/                        ONE package: analytics + case workspace
   case_report.py                draft case report (MD/HTML/JSON/PDF)
   service.py                    orchestrator + agent tools
   pipeline.py                   Pipeline + CasePipeline + extended PipelineResult
-  visuals.py                    OSM map, correlation graph, line timelines
+  visuals.py                    location counts, relationship tables, activity timelines
   i18n.py                       six locales, language detection, query lexicons
   data_generator/investigation_case.py  demo evidence + ground truth
 web/                            zero-dependency chat workspace

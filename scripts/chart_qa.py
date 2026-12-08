@@ -66,7 +66,7 @@ def _render_all(service: InvestigationService, case_id: str, out_dir: Path,
         suffix = "" if theme == "light" else "_dark"
         charts.append({
             "key": f"timeline{suffix}",
-            "title": "Daily traffic timeline",
+            "title": "Record counts over time by source",
             "path": visuals.render_timeline(
                 res, out_dir, name=f"timeline{suffix}.png", theme=theme),
         })
@@ -84,21 +84,21 @@ def _render_all(service: InvestigationService, case_id: str, out_dir: Path,
         })
         charts.append({
             "key": f"network{suffix}",
-            "title": "Suspect correlation graph",
+            "title": "Connections between reviewed people",
             "path": visuals.render_correlation_graph(
                 res, out_dir, name=f"network{suffix}.png", theme=theme,
                 tol_minutes=service.config.tol_minutes),
         })
         charts.append({
             "key": f"map{suffix}",
-            "title": "Activity map",
+            "title": "Records by location",
             "path": visuals.render_location_map(
                 res, out_dir, name=f"map{suffix}.png", theme=theme),
         })
         if getattr(res, "model_scores", None):
             charts.append({
                 "key": f"models{suffix}",
-                "title": "Detection engine scores",
+                "title": "Peak score and entity counts by detector",
                 "path": visuals.render_model_scores(
                     res, out_dir, name=f"models{suffix}.png", theme=theme),
             })

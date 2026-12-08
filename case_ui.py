@@ -295,7 +295,7 @@ class CaseWorkspacePage(QWidget):
         for label, prompt in (
             ("Rerun analysis", "Rerun the analysis."),
             ("Recheck numbers", "Recheck the numbers."),
-            ("Plot network", "Plot the correlation network."),
+            ("Chart connections", "Chart connections between reviewed people."),
             ("Generate image", "Generate an image of a clean forensic case board."),
         ):
             btn = QPushButton(label)
@@ -639,7 +639,7 @@ class CaseWorkspacePage(QWidget):
                 body = self._md_to_html(msg.get("text", ""))
                 images = "".join(
                     f'<br><a href="{self._url(i.get("path", ""))}">'
-                    f'<img src="{self._url(i.get("path", ""))}" width="620"></a>'
+                    f'<img src="{self._url(i.get("path", ""))}" width="620" alt="{html.escape(i.get("caption", ""))}"></a>'
                     f'<br><span class="cites">{html.escape(i.get("caption", ""))}</span>'
                     for i in msg.get("images", []) if i.get("path"))
                 artifacts = "".join(

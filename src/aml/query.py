@@ -904,9 +904,9 @@ class QueryParser:
 
     def _extract_chart_kind(self, norm: str, entity_ids: List[str]) -> str:
         """Pick the chart the user is asking for (used by the plot tool)."""
-        if _contains_any(norm, ["map", "activity map", "location map"]):
+        if _contains_any(norm, ["map", "activity map", "location map", "by location", "locations"]):
             return "map"
-        if _contains_any(norm, ["network", "correlation", "connection graph",
+        if _contains_any(norm, ["network", "correlation", "connections", "connection graph",
                                 "suspect graph", "graph"]):
             if _contains_any(norm, ["timeline", "traffic", "over time"]):
                 return "entity_timeline" if entity_ids else "timeline"

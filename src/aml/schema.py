@@ -222,3 +222,5 @@ class SourceResolved:
     warnings: List[str] = field(default_factory=list)
     n_rows: int = 0
     n_entities: int = 0
+    # File membership survives deduplication of equivalent exports until resolution.
+    actor_identifiers: FrozenSet[str] = field(default_factory=frozenset, repr=False, compare=False)

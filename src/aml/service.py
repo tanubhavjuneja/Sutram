@@ -584,10 +584,14 @@ class InvestigationService:
             entity_id_by_identifier={},
             name_to_entity={},
         )
+        rankings.sort(key=lambda row: (-row["score"], row["entity_id"]))
+        events = index.events
+        entity_counts = (events.groupby("evidence_id").entity_id.nunique()
+                         if {"evidence_id", "entity_id"}.issubset(events.columns) else {})
         per_source = [
             SourceResolved(source=item.source_type, file=item.path,
                            resolved_fields=set(), n_rows=item.n_rows,
-                           n_entities=0)
+                           n_entities=int(entity_counts.get(item.evidence_id, 0)))
             for item in case.evidence
         ]
         return PipelineResult(unified=index.events, per_source=per_source,
@@ -616,10 +620,10 @@ class InvestigationService:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         if kind == "map":
             path = visuals.render_location_map(res, out_dir, name=f"chat_map_{stamp}.png")
-            caption = "Activity map — locations & tower telemetry"
+            caption = "Records by location"
         elif kind == "timeline":
             path = visuals.render_timeline(res, out_dir, name=f"chat_timeline_{stamp}.png")
-            caption = "Daily traffic timeline"
+            caption = "Record counts over time by source"
         elif kind == "entity_timeline":
             eid = entity_id or next(iter(case.entities), "")
             if not eid:
@@ -632,21 +636,21 @@ class InvestigationService:
         elif kind == "people":
             path = visuals.render_person_attention(
                 res, out_dir, name=f"chat_people_{stamp}.png")
-            caption = "People who stand out"
+            caption = "People ranked by review score"
         elif kind == "sources":
             path = visuals.render_sources(res, out_dir, name=f"chat_sources_{stamp}.png")
-            caption = "Evidence sources"
+            caption = "Records and distinct entities by file"
         elif kind == "models":
             if not getattr(res, "model_scores", None):
                 return None
             path = visuals.render_model_scores(
                 res, out_dir, name=f"chat_models_{stamp}.png")
-            caption = "Detection engine scores"
+            caption = "Peak score and entity counts by detector"
         else:
             path = visuals.render_correlation_graph(
                 res, out_dir, name=f"chat_network_{stamp}.png",
                 tol_minutes=self.config.tol_minutes)
-            caption = "Suspect correlation graph"
+            caption = "Connections between reviewed people"
         rel = path.relative_to(Path(case.root)).as_posix()
         return {"kind": kind, "path": str(path),
                 "url": f"/files/{case.case_id}/{rel}", "caption": caption}
@@ -689,8 +693,7 @@ class InvestigationService:
             )
         text = (
             f"**Generated chart — {image['caption']}**\n\n"
-            f"Rendered from the current case evidence at {utc_now()}. "
-            "The image is shown below; the same chart is available in the case report."
+            f"Generated from the current case evidence at {utc_now()}."
         )
         return Answer(answer=text, intent="plot", language=lang, confidence=0.92,
                       images=[image], data={"chart_kind": kind, "image": image})

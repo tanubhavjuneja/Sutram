@@ -26,7 +26,7 @@ const FALLBACK_SUGGESTIONS = [
 const TOOL_PROMPTS = [
   ['Rerun analysis', 'Rerun the analysis.'],
   ['Recheck numbers', 'Recheck the numbers.'],
-  ['Plot network', 'Plot the correlation network.'],
+  ['Chart connections', 'Chart connections between reviewed people.'],
   ['Generate image', 'Generate an image of a clean forensic case board.'],
 ];
 
