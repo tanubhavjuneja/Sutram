@@ -56,8 +56,8 @@ def _same_party_call_then_transfer(res, eid: str, tol_minutes: int) -> Tuple[boo
     n = 0
     for brow in bank.itertuples():
         bts = pd.Timestamp(brow.timestamp)
-        delta = np.abs((comm_ts - np.datetime64(bts.to_datetime64())) / np.timedelta64(1, "m"))
-        if ((comm_cp == brow.counterparty_id) & (delta <= tol_minutes)).any():
+        delta = (bts.to_datetime64() - comm_ts) / np.timedelta64(1, "m")
+        if ((comm_cp == brow.counterparty_id) & (delta >= 0) & (delta <= tol_minutes)).any():
             n += 1
     if n >= 1:
         return True, (f"transferred money to **the same person** they had just "
@@ -148,13 +148,16 @@ def _big_lump(res, eid: str, q: float = 0.95, min_days_after: float = 14.0) -> T
     big = sub[amt >= qv]
     if big.empty:
         return False, ""
-    last_ts = pd.to_datetime(sub["timestamp"]).max()
     big_ts = pd.to_datetime(big["timestamp"]).max()
-    days_after = (last_ts - big_ts).total_seconds() / 86400.0
-    if days_after >= min_days_after and (big["timestamp"] == big_ts).any():
+    activity = res.unified.loc[res.unified["entity_id"] == eid, "timestamp"].dropna()
+    later = activity[activity > big_ts]
+    window_end = res.unified.loc[res.unified["source"] == "bank", "timestamp"].max()
+    observed_until = min(later.min(), window_end) if not later.empty else window_end
+    days_after = (observed_until - big_ts).total_seconds() / 86400.0
+    if days_after >= min_days_after:
         b_amount = float(big.loc[big["timestamp"] == big_ts, "amount"].iloc[0])
-        return True, (f"moved a **large single amount ({_fmt(b_amount)})** and "
-                      f"then went quiet for {days_after:,.0f} days")
+        return True, (f"moved a **large single amount ({_fmt(b_amount)})** with "
+                      f"no further recorded activity for {days_after:,.0f} days")
     return False, ""
 
 
@@ -202,6 +205,8 @@ def build_insights(res, top_k: int = 8, tol_minutes: int = 25,
     ]
     out: List[dict] = []
     for i, r in enumerate(res.rankings[:top_k], 1):
+        if r["score"] <= 0:
+            continue
         eid = r["entity_id"]
         evidence = []
         for fn in extractors:

@@ -14,7 +14,6 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from rapidfuzz import fuzz, process
 
@@ -58,11 +57,10 @@ def map_truth_to_entities(truth: pd.DataFrame, entity_map) -> pd.DataFrame:
             if name in name_to_entity:
                 found.add(name_to_entity[name])
             else:
-                m, _ = process.extractOne(name, list(name_to_entity),
-                                          scorer=fuzz.token_sort_ratio,
-                                          score_cutoff=88.0)
-                if m:
-                    found.add(name_to_entity[m])
+                match = process.extractOne(name, list(name_to_entity),
+                                           scorer=fuzz.token_sort_ratio, score_cutoff=88.0)
+                if match is not None:
+                    found.add(name_to_entity[match[0]])
         return found
 
     truth["entity_ids"] = truth.apply(resolve, axis=1)
@@ -215,18 +213,10 @@ def main():
     print("=" * 60)
     print("ABLATION (leave-one-model-out, recall@10)")
     full_metrics = metrics
-    for model, scores in res.model_scores.items():
+    for model in res.model_scores:
         others = {m: s for m, s in res.model_scores.items() if m != model}
-        # fused ranking without `model` (equal-weight mean)
-        ids = set()
-        for s in others.values():
-            ids.update(s.keys())
-        agg = {}
-        for eid in ids:
-            vals = [s.get(eid, 0.0) for s in others.values()]
-            agg[eid] = float(np.mean(vals))
-        ranking = sorted(agg.items(), key=lambda kv: -kv[1])
-        top10 = [e for e, _ in ranking[:10]]
+        ranking = pipe._fuse(others, res.unified).rank
+        top10 = [row["entity_id"] for row in ranking[:10]]
         hit = sum(1 for e in top10 if e in truth_anom)
         print(f"  -{model:16s} recall@10={hit/max(len(truth_anom),1):.3f}  "
               f"(full={full_metrics['recall@10']:.3f})")

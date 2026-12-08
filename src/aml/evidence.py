@@ -31,13 +31,14 @@ from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 
 from .case_store import CaseStore
 from .i18n import normalize_text
-from .case import Case, Chunk, Entity, EvidenceItem, utc_now
+from .case import Case, Chunk, Entity, EvidenceItem
 
 # ---------------------------------------------------------------------------
 # file classification
@@ -650,6 +651,7 @@ def _merge_entity_maps(existing: Dict[str, Entity],
             dst.last_seen = max(filter(None, [dst.last_seen, ent.last_seen])) if (dst.last_seen or ent.last_seen) else None
             dst.metadata = {**dst.metadata, **ent.metadata}
         else:
+            ent.entity_id = target
             merged[target] = ent
         for ident in ent.identifiers:
             by_identifier[ident] = target
@@ -930,18 +932,21 @@ def ingest_paths(case: Case, store: CaseStore, paths: Sequence[str],
                  probe_cfg=None, min_events_per_entity: int = 30) -> IngestResult:
     """Add evidence files to a case, parse them and rebuild the index."""
     parsed: List[ParsedEvidence] = []
-    added: List[str] = []
+    existing_ids = {item.evidence_id for item in case.evidence}
     for raw_path in paths:
-        item = store.add_evidence(case, raw_path, source_type=classify_source_type(raw_path),
-                                  custodian=custodian, notes=notes)
-        if item.evidence_id not in added:
-            added.append(item.evidence_id)
-        # already parsed duplicate: do not double count
-        if item.n_rows or item.n_chunks:
-            continue
+        store.add_evidence(case, raw_path, source_type=classify_source_type(raw_path),
+                           custodian=custodian, notes=notes)
+    added = [item.evidence_id for item in case.evidence if item.evidence_id not in existing_ids]
+
+    # The persisted index is a complete snapshot. Replaying the inventory also
+    # recovers cases whose previous index contained only their last import.
+    chunk_start = 1
+    for item in case.evidence:
         path = store.resolve_evidence_path(case, item)
-        result = parse_evidence(item, path, probe_cfg=probe_cfg,
-                                chunk_start=sum(len(p.chunks) for p in parsed) + 1)
+        if not path.is_file():
+            raise FileNotFoundError(f"Archived evidence missing: {item.filename}")
+        result = parse_evidence(item, path, probe_cfg=probe_cfg, chunk_start=chunk_start)
+        chunk_start += len(result.chunks)
         item.source_type = result.detected_source
         item.n_rows = int(len(result.events)) if result.events is not None else 0
         item.n_chunks = len(result.chunks)
@@ -991,7 +996,7 @@ def ingest_paths(case: Case, store: CaseStore, paths: Sequence[str],
 
     # ---- persist ----------------------------------------------------------
     store.save_index(case, events, chunks, aliases)
-    case.metadata["index_version"] = utc_now()
+    case.metadata["index_version"] = uuid4().hex
     store.save_case(case)
 
     warnings: List[str] = []

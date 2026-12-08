@@ -119,15 +119,17 @@ class CaseStore:
         except OSError:
             pass
 
-    def load_case(self, case_id_or_path: str) -> Case:
-        path = Path(case_id_or_path)
-        if path.is_dir() and (path / "case.json").exists():
-            root = path
-        else:
-            root = self.case_dir(case_id_or_path)
-        case_file = root / "case.json"
-        if not case_file.exists():
+    def resolve_case_file(self, case_id_or_path: str) -> Path:
+        path = Path(case_id_or_path) / "case.json"
+        if not path.is_file():
+            path = self.case_dir(case_id_or_path) / "case.json"
+        if not path.is_file():
             raise FileNotFoundError(f"case not found: {case_id_or_path}")
+        return path
+
+    def load_case(self, case_id_or_path: str) -> Case:
+        case_file = self.resolve_case_file(case_id_or_path)
+        root = case_file.parent
         data = json.loads(case_file.read_text(encoding="utf-8"))
         case = Case.from_dict(data, root=str(root))
         return case

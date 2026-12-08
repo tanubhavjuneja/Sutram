@@ -10,3 +10,4 @@ platformdirs>=3.0
 pypdf>=3.0
 pyyaml>=6.0
 networkx>=3.0
+filelock>=3.12

@@ -117,74 +117,35 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 # ===========================================================================
 # C — time correlation (merge_asof colocation)
 # ===========================================================================
+def _transfer_episodes(df, tolerance_minutes, min_episodes, direction):
+    keys = ["entity_id", "counterparty_id"]
+    columns = keys + ["timestamp"]
+    transfers = df.loc[df["source"] == "bank", columns].dropna().copy()
+    contacts = df.loc[df["source"].isin(("cdr", "social")), columns].dropna().copy()
+    if transfers.empty or contacts.empty:
+        return {}
+    transfers["transfer_id"] = np.arange(len(transfers))
+    for frame in (transfers, contacts):
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+    matched = pd.merge_asof(
+        contacts.sort_values("timestamp"), transfers.sort_values("timestamp"),
+        on="timestamp", by=keys, direction=direction,
+        tolerance=pd.Timedelta(minutes=tolerance_minutes),
+    )
+    episodes = matched.dropna(subset=["transfer_id"]).groupby("entity_id")["transfer_id"].nunique()
+    return {eid: min(count / min_episodes, 1.0) for eid, count in episodes.items()}
+
+
 def fit_time_correlation(df: pd.DataFrame, tolerance_minutes: int = 30,
                          min_episodes: int = 3) -> Dict[str, float]:
-    """merge_asof colocation: a person calls/posts then transfers within tolerance.
-
-    Only *same-party* episodes count (call to X, then transfer to X). The old
-    code also gave a 0.2 bump for any call-then-transfer to *different*
-    parties, which flooded the score set with 86 background entities at 0.2 —
-    every active person occasionally calls then transfers to someone else.
-    Each distinct matched transfer counts once (a call storm around one
-    transfer is one episode, not six).
-    """
-    bank = df[df["source"] == "bank"].copy()
-    call = df[df["source"].isin(("cdr", "social"))].copy()
-    if bank.empty or call.empty:
-        return {}
-    bank = bank.dropna(subset=["timestamp", "entity_id", "counterparty_id"])
-    call = call.dropna(subset=["timestamp", "entity_id", "counterparty_id"])
-    bank["ts"] = pd.to_datetime(bank["timestamp"])
-    call["ts"] = pd.to_datetime(call["timestamp"])
-    # keep the original row index so a burst of calls around ONE transfer is
-    # counted as a single episode (distinct matched transfers), not six
-    bank = bank.sort_values("ts").reset_index()
-    call = call.sort_values("ts").reset_index()
-    matched = pd.merge_asof(
-        call, bank, on="ts", direction="forward",
-        tolerance=pd.Timedelta(minutes=tolerance_minutes), suffixes=("_x", "_y"),
-    )
-    matched = matched[matched["entity_id_y"].notna()]
-    if matched.empty:
-        return {}
-    matched["same_party"] = matched["counterparty_id_x"] == matched["counterparty_id_y"]
-    eps = (matched[matched["same_party"]]
-           .groupby("entity_id_x")["index_y"].nunique())
-    if eps.empty:
-        return {}
-    return {eid: min(eps / float(min_episodes), 1.0)
-            for eid, eps in eps.items()}
+    """Count distinct transfers following a contact between the same two parties."""
+    return _transfer_episodes(df, tolerance_minutes, min_episodes, "forward")
 
 
 def fit_time_correlation_backward(df: pd.DataFrame, tolerance_minutes: int = 30,
                                   min_episodes: int = 3) -> Dict[str, float]:
-    """Reverse colocation: transfer lands, then a call to the same party.
-    Picks up 'call after transfer' laundering choreography. Same-party-only,
-    distinct-episode counting as in fit_time_correlation."""
-    bank = df[df["source"] == "bank"].copy()
-    cdr = df[df["source"].isin(("cdr", "social"))].copy()
-    if bank.empty or cdr.empty:
-        return {}
-    bank = bank.dropna(subset=["timestamp", "entity_id", "counterparty_id"])
-    cdr = cdr.dropna(subset=["timestamp", "entity_id", "counterparty_id"])
-    bank["ts"] = pd.to_datetime(bank["timestamp"])
-    cdr["ts"] = pd.to_datetime(cdr["timestamp"])
-    bank = bank.sort_values("ts").reset_index()
-    cdr = cdr.sort_values("ts").reset_index()
-    matched = pd.merge_asof(
-        bank, cdr, on="ts", direction="forward",
-        tolerance=pd.Timedelta(minutes=tolerance_minutes), suffixes=("_x", "_y"),
-    )
-    matched = matched[matched["entity_id_y"].notna()]
-    if matched.empty:
-        return {}
-    matched["same_party"] = matched["counterparty_id_x"] == matched["counterparty_id_y"]
-    eps = (matched[matched["same_party"]]
-           .groupby("entity_id_x")["index_y"].nunique())
-    if eps.empty:
-        return {}
-    return {eid: min(eps / float(min_episodes), 1.0)
-            for eid, eps in eps.items()}
+    """Count distinct transfers preceding a contact between the same two parties."""
+    return _transfer_episodes(df, tolerance_minutes, min_episodes, "backward")
 
 
 def fit_time_correlation_anypair(df: pd.DataFrame, tolerance_minutes: int = 25,
@@ -580,7 +541,7 @@ def fit_oddball(df: pd.DataFrame) -> Dict[str, float]:
     deg = edges.groupby("entity_id")["counterparty_id"].nunique()
     wgt = edges.groupby("entity_id").size()
     ok = (deg > 0)
-    if not ok.any() or ok.sum() < 8:
+    if ok.sum() < 8 or deg[ok].nunique() < 2:
         return {}
     x = np.log(deg[ok].to_numpy(float))
     y = np.log1p(wgt[ok].to_numpy(float))
@@ -603,7 +564,7 @@ def fit_oddball_signed(df: pd.DataFrame) -> Dict[str, float]:
     deg = edges.groupby("entity_id")["counterparty_id"].nunique()
     wgt = edges.groupby("entity_id").size()
     ok = (deg > 0)
-    if not ok.any() or ok.sum() < 8:
+    if ok.sum() < 8 or deg[ok].nunique() < 2:
         return {}
     x = np.log(deg[ok].to_numpy(float))
     y = np.log1p(wgt[ok].to_numpy(float))
@@ -1044,18 +1005,19 @@ def fit_chain(df: pd.DataFrame, min_hops: int = 3, hop_days: float = 7.0,
     of edges lands within ``hop_days`` of each other — the classic
     "money in, straight out, split" propagation.
 
-    Every entity on a chain is scored; deeper chains and amount-extreme hops
-    score higher, then the set is min-max spread so the strongest chains
-    dominate (a random two-hop coincidence on a background account cannot
-    compete with a 3+ hop layering path).
+    Score each participant using the depth and amount of its strongest
+    qualifying path. Only confirmed outgoing bank rows establish an edge.
     """
-    edges = df[df["source"] == "bank"].dropna(
+    if "direction" not in df:
+        return {}
+    outgoing = df["direction"].astype("string").str.lower().isin(("debit", "out", "outgoing"))
+    edges = df[(df["source"] == "bank") & outgoing].dropna(
         subset=["entity_id", "counterparty_id", "timestamp", "amount"]).copy()
     if edges.empty:
         return {}
     edges["ts"] = pd.to_datetime(edges["timestamp"])
     amt = pd.to_numeric(edges["amount"], errors="coerce")
-    edges["amount"] = amt
+    edges["amount"] = amt.abs()
     edges = edges[edges["amount"] > 0]
     if edges.empty:
         return {}
@@ -1080,10 +1042,10 @@ def fit_chain(df: pd.DataFrame, min_hops: int = 3, hop_days: float = 7.0,
         for dst, nxt_ts, amt_ in out_edges.get(node, ()):
             if dst in path:
                 continue
-            if abs((nxt_ts - ts).total_seconds()) <= hop.total_seconds():
+            if pd.Timedelta(0) <= nxt_ts - ts <= hop:
                 dfs(dst, nxt_ts, path + [dst], amts + [amt_])
                 extended = True
-        if not extended and len(path) >= min_hops:
+        if not extended and len(amts) >= min_hops:
             chains.append((tuple(path), tuple(amts)))
 
     for src in list(out_edges):
@@ -1097,10 +1059,12 @@ def fit_chain(df: pd.DataFrame, min_hops: int = 3, hop_days: float = 7.0,
     for path, amts in chains:
         depth = len(path) - 1
         depth_score = min(1.0, 0.5 + depth / (2.0 * min_hops))
-        for node, amt_ in zip(path, amts):
+        for src, dst, amt_ in zip(path, path[1:], amts):
             amt_score = min(1.0, amt_ / (20.0 * min_amount))
-            best[node] = max(best.get(node, 0.0), depth_score * (0.6 + 0.4 * amt_score))
-    return _minmax(pd.Series(best)).to_dict()
+            score = depth_score * (0.6 + 0.4 * amt_score)
+            for node in (src, dst):
+                best[node] = max(best.get(node, 0.0), score)
+    return best
 
 
 # ===========================================================================
@@ -1177,6 +1141,15 @@ def fuse_model_scores(scores: Dict[str, Dict[str, float]], df: pd.DataFrame) -> 
 # ===========================================================================
 # F — fusion candidate: Borda-count rank fusion (scale-robust aggregation)
 # ===========================================================================
+def _rank_votes(scores):
+    """Give ties equal votes. Zero scores and constant rankings add no rank evidence."""
+    values = pd.Series(scores, dtype=float)
+    if values.nunique() <= 1:
+        return dict.fromkeys(scores, 0.0)
+    votes = (values.rank(method="average") - 1) / (len(values) - 1)
+    return votes.where(values > 0, 0.0).to_dict()
+
+
 class FusionBorda(Fusion):
     """Alternative to the top-2 weighted Fusion.
 
@@ -1203,15 +1176,7 @@ class FusionBorda(Fusion):
         for s in models:
             if not s:
                 continue
-            m = len(s)
-            if m <= 1:
-                for eid in s:
-                    points[eid] = points.get(eid, 0.0)
-                    best[eid] = max(best.get(eid, 0.0), s[eid])
-                continue
-            order = sorted(s, key=lambda e: (s[e], e))
-            rank = {e: i / (m - 1) for i, e in enumerate(order)}
-            for eid, r in rank.items():
+            for eid, r in _rank_votes(s).items():
                 points[eid] = points.get(eid, 0.0) + r
                 best[eid] = max(best.get(eid, 0.0), s[eid])
         agg = {
@@ -1239,15 +1204,7 @@ class FusionRankAverage(Fusion):
         for s in models:
             if not s:
                 continue
-            m = len(s)
-            if m <= 1:
-                for eid in s:
-                    points[eid] = points.get(eid, 0.0)
-                    seen[eid] = seen.get(eid, 0) + 1
-                continue
-            order = sorted(s, key=lambda e: (s[e], e))
-            rank = {e: i / (m - 1) for i, e in enumerate(order)}
-            for eid, r in rank.items():
+            for eid, r in _rank_votes(s).items():
                 points[eid] = points.get(eid, 0.0) + r
                 seen[eid] = seen.get(eid, 0) + 1
         agg = {eid: p / max(seen.get(eid, 1), 1) for eid, p in points.items()}

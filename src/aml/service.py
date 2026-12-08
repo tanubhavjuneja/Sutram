@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
+from filelock import FileLock
 
 from .assistant import ForensicAssistant, SessionContext
 from .case_report import generate_case_report
@@ -49,7 +50,7 @@ def _infer_finding_kind(text: str) -> str:
         return "chain"
     if "funnel" in low or "collect-then-disperse" in low or "different people" in low:
         return "fan_io"
-    if "large single amount" in low and ("quiet" in low or "silence" in low):
+    if "large single amount" in low and ("quiet" in low or "silence" in low or "no further recorded activity" in low):
         return "silence"
     if "went quiet" in low or "dormant" in low or "re-activated" in low:
         return "dormancy"
@@ -101,29 +102,31 @@ class InvestigationService:
     # -- ingestion ---------------------------------------------------------
     def ingest(self, case_id: str, paths: Sequence[str], custodian: str = "",
                notes: str = "") -> dict:
-        case = self.load_case(case_id)
-        result = ingest_paths(
-            case, self.store, paths, custodian=custodian, notes=notes,
-            min_events_per_entity=self.config.min_events_per_entity,
-        )
-        files = ", ".join(item.filename for item in case.evidence[-len(result.added_evidence_ids):]) \
-            if result.added_evidence_ids else "—"
-        text = t("diary.ingest", case.language,
-                 n=len(result.added_evidence_ids), files=files)
-        self.store.append_diary(case, "ingest", text, actor="system",
-                                evidence_ids=result.added_evidence_ids)
-        self._index_cache.pop(case.case_id, None)
-        self._analytics_results.pop(case.case_id, None)
-        return {
-            "case_id": case.case_id,
-            "added": result.added_evidence_ids,
-            "events": int(len(result.events)),
-            "chunks": len(result.chunks),
-            "entities": len(result.entities),
-            "warnings": result.warnings,
-            "per_evidence": result.per_evidence,
-            "stats": case.stats(),
-        }
+        case_dir = self.store.resolve_case_file(case_id).parent
+        with FileLock(case_dir / ".ingest.lock"):
+            case = self.load_case(case_id)
+            result = ingest_paths(
+                case, self.store, paths, custodian=custodian, notes=notes,
+                min_events_per_entity=self.config.min_events_per_entity,
+            )
+            files = ", ".join(item.filename for item in case.evidence[-len(result.added_evidence_ids):]) \
+                if result.added_evidence_ids else "—"
+            text = t("diary.ingest", case.language,
+                     n=len(result.added_evidence_ids), files=files)
+            self.store.append_diary(case, "ingest", text, actor="system",
+                                    evidence_ids=result.added_evidence_ids)
+            self._index_cache.pop(case.case_id, None)
+            self._analytics_results.pop(case.case_id, None)
+            return {
+                "case_id": case.case_id,
+                "added": result.added_evidence_ids,
+                "events": int(len(result.events)),
+                "chunks": len(result.chunks),
+                "entities": len(result.entities),
+                "warnings": result.warnings,
+                "per_evidence": result.per_evidence,
+                "stats": case.stats(),
+            }
 
     # -- index -------------------------------------------------------------
     def build_index(self, case: Case, force: bool = False) -> EvidenceIndex:

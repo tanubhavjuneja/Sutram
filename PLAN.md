@@ -7,8 +7,8 @@
 > report, Cloudflare Workers AI and agent-tool layers now live **inside
 > `src/aml`** (`CasePipeline` extends the existing `Pipeline`). See
 > `INVESTIGATION_PLAN.md` for the mapping, gap analysis and roadmap, and
-> `README.md` for the new quickstart. The numbers in this file remain the
-> analytics-core baseline and are still reproducible with `python eval.py`.
+> `README.md` for the new quickstart. The measurements below describe the historical
+> baseline. Current results and open issues are in [the code review](CODE_REVIEW.md).
 
 **Project**: multi-source financial intelligence — detect anomalous patterns across Call Detail Records (CDR), bank transactions, and social media activity, using a dataframe-centric pipeline with a *mixture* of specialized models, an honest data-sufficiency engine, and a verified evaluation harness.
 

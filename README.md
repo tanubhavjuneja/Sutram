@@ -283,21 +283,19 @@ Reproducible with `python eval_investigation.py --case <case_id>`:
 These are demo-case numbers on a small synthetic case; they demonstrate the retrieval and
 grounding pipeline, not real-world accuracy.
 
-### Analytics core (unchanged)
+### Analytics core
 
 Reproducible with `python eval.py` on the original 21 main + 12 surprise entities:
 
 | Metric | Value |
 |---|---|
-| recall@10 / precision@10 | 0.429 / 0.900 |
+| recall@10 / precision@10 | 0.333 / 0.700 |
 | Best single model recall@10 | network 0.333 |
-| Fusion gain over best single | +0.096 |
-| Surprise hold-out recall@10 | 0.071 |
+| Fusion gain over best single | 0.000 |
+| Surprise hold-out recall@10, by resolved ID | 0.214 (3/14 IDs for 12 people) |
 
-Plus: **124 tests pass, 6 skipped** (including the PySide6 desktop tests and the
-investigation/agent-tool suite). The skipped tests include the four live Cloudflare
-integration tests, enabled with `RUN_CLOUDFLARE_TESTS=1`; those four pass when enabled.
-The chart QA script was run against the demo case with Cloudflare vision read-back.
+The code review records the verified fixes, open issues and test results. Four live
+Cloudflare integration tests require credentials and opt-in execution. [Review and repair status](CODE_REVIEW.md)
 
 ---
 

@@ -83,7 +83,8 @@ def _pdfize(s: str) -> str:
 # shared content
 # ---------------------------------------------------------------------------
 def _insights_for(res, cfg) -> List[dict]:
-    return insights_mod.build_insights(res, top_k=cfg.top_k)
+    return insights_mod.build_insights(res, top_k=cfg.top_k, tol_minutes=cfg.tol_minutes,
+                                      structuring_threshold=cfg.structuring_threshold)
 
 
 def _overview_lines(res, insight_list) -> List[str]:
@@ -99,6 +100,8 @@ def _overview_lines(res, insight_list) -> List[str]:
     if insight_list:
         lines.append(f"**{len(insight_list)} people** stood out enough to be worth "
                      f"a closer look — they are listed below, most important first.")
+    elif not res.model_scores:
+        lines.append("No model produced scores for this run. The available results cannot establish whether anyone stood out.")
     else:
         lines.append("**Nobody stood out** from the crowd in the records we reviewed.")
     return lines
@@ -989,7 +992,7 @@ def _json(res, cfg) -> dict:
             "records": int(len(unified)),
             "people": n_entities,
             "source_files": len(res.per_source),
-            "people_who_stand_out": len(res.rankings),
+            "people_who_stand_out": sum(r["score"] > 0 for r in res.rankings[:cfg.top_k]),
         },
         "sources": [
             {
@@ -1004,6 +1007,9 @@ def _json(res, cfg) -> dict:
         ],
         "model_scores": {m: dict(sorted(s.items(), key=lambda kv: -kv[1])[:20])
                          for m, s in scores.items()},
+        "sufficiency": {k: {"status": v.status, "reason": v.reason}
+                        for k, v in res.sufficiency.items()},
+        "warnings": list(res.warnings),
         "rankings": res.rankings,
         "map_points": visuals.location_points(res),
     }
